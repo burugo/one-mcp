@@ -92,14 +92,13 @@ func SetApiRouter(route *gin.Engine) {
 			// Public endpoints (read-only, require authentication)
 			mcpServiceRoute.Use(middleware.JWTAuth())
 			{
-				mcpServiceRoute.POST("/:id/health/check", handler.CheckMCPServiceHealth)
+				mcpServiceRoute.POST("/:id/health/check", middleware.RefreshAdminRole, handler.CheckMCPServiceHealth)
 				mcpServiceRoute.GET("/:id/tools", handler.GetMCPServiceTools)
 			}
 
 			// Admin-only endpoints (write operations)
 			adminMCPServiceRoute := mcpServiceRoute.Group("/")
-			adminMCPServiceRoute.Use(middleware.JWTAuth())   // First authenticate with JWT
-			adminMCPServiceRoute.Use(middleware.AdminAuth()) // Then check admin privileges
+			adminMCPServiceRoute.Use(middleware.RefreshAdminRole, middleware.AdminAuth())
 			{
 				adminMCPServiceRoute.PUT("/:id", handler.UpdateMCPService)
 				adminMCPServiceRoute.POST("/:id/toggle", handler.ToggleMCPService)
@@ -113,8 +112,7 @@ func SetApiRouter(route *gin.Engine) {
 
 		// MCP Logs routes (Admin-only)
 		mcpLogsRoute := apiRouter.Group("/mcp_logs")
-		mcpLogsRoute.Use(middleware.JWTAuth())   // First authenticate with JWT
-		mcpLogsRoute.Use(middleware.AdminAuth()) // Then check admin privileges
+		mcpLogsRoute.Use(middleware.JWTAuth(), middleware.RefreshAdminRole, middleware.AdminAuth())
 		{
 			mcpLogsRoute.GET("", handler.GetMCPLogs)
 		}
@@ -136,15 +134,15 @@ func SetApiRouter(route *gin.Engine) {
 		{
 			marketRoute.GET("/search", handler.SearchMCPMarket)
 			marketRoute.GET("/discover_env_vars", handler.DiscoverEnvVars)
-			marketRoute.GET("/installed", handler.ListInstalledMCPServices)
-			marketRoute.GET("/package_details", handler.GetPackageDetails)
-			marketRoute.GET("/install_status/:id", handler.GetInstallationStatus)
+			marketRoute.GET("/installed", middleware.RefreshAdminRole, handler.ListInstalledMCPServices)
 			marketRoute.PATCH("/env_var", handler.PatchEnvVar)
 
 			// Admin-only endpoints
 			adminMarketRoute := marketRoute.Group("/")
-			adminMarketRoute.Use(middleware.AdminAuth()) // JWTAuth already applied by parent group
+			adminMarketRoute.Use(middleware.RefreshAdminRole, middleware.AdminAuth())
 			{
+				adminMarketRoute.GET("/package_details", handler.GetPackageDetails)
+				adminMarketRoute.GET("/install_status/:id", handler.GetInstallationStatus)
 				adminMarketRoute.POST("/oauth/discover", handler.DiscoverMCPOAuth)
 				adminMarketRoute.POST("/install_or_add_service", handler.InstallOrAddService)
 				adminMarketRoute.POST("/batch-import", handler.StartBatchImport)

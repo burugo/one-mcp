@@ -159,10 +159,11 @@ func GetServiceUtilization(c *gin.Context) {
 			todayAvgLatency = float64(totalLatency) / float64(len(todayStats))
 		}
 
+		name, displayName := service.PublicNames()
 		resultStats = append(resultStats, map[string]interface{}{
 			"service_id":           service.ID,
-			"service_name":         service.Name,
-			"display_name":         service.DisplayName,
+			"service_name":         name,
+			"display_name":         displayName,
 			"enabled":              service.Enabled,
 			"today_request_count":  todayRequestCount,
 			"today_avg_latency_ms": todayAvgLatency,
@@ -264,10 +265,11 @@ func GetServiceMetrics(c *gin.Context) {
 		errorRatePercentage = (float64(totalRequests-successfulRequests) / float64(totalRequests)) * 100
 	}
 
+	_, displayName := mcpService.PublicNames()
 	metrics := map[string]interface{}{
 		"service_id":            serviceIDStr,
-		"service_name":          mcpService.DisplayName, // Using DisplayName from MCPService
-		"requests_over_time":    requestsOverTime,       // This is a raw list of requests
+		"service_name":          displayName,
+		"requests_over_time":    requestsOverTime, // This is a raw list of requests
 		"latency_p95_ms":        latencyP95Ms,
 		"error_rate_percentage": errorRatePercentage,
 		"total_requests":        totalRequests,

@@ -293,17 +293,24 @@ func ToggleMCPService(c *gin.Context) {
 // @Router /api/mcp_services/{id}/health/check [post]
 func CheckMCPServiceHealth(c *gin.Context) {
 	lang := c.GetString("lang")
+	isAdmin := c.GetInt("role") >= common.RoleAdminUser
+	respondError := func(status int, message string, err error) {
+		if !isAdmin {
+			err = nil
+		}
+		common.RespError(c, status, i18n.Translate(message, lang), err)
+	}
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		common.RespError(c, http.StatusBadRequest, i18n.Translate("invalid_service_id", lang), err)
+		respondError(http.StatusBadRequest, "invalid_service_id", err)
 		return
 	}
 
 	// 获取服务信息
 	service, err := model.GetServiceByID(id)
 	if err != nil {
-		common.RespError(c, http.StatusNotFound, i18n.Translate("service_not_found", lang), err)
+		respondError(http.StatusNotFound, "service_not_found", err)
 		return
 	}
 	if !service.Enabled || service.Deleted {
@@ -317,30 +324,32 @@ func CheckMCPServiceHealth(c *gin.Context) {
 	// Manual health checks also self-heal a missing manager registration and
 	// start stopped services before checking them.
 	if _, err := serviceManager.EnsureServiceReady(c.Request.Context(), service); err != nil {
-		common.RespError(c, http.StatusInternalServerError, i18n.Translate("register_service_failed", lang), err)
+		respondError(http.StatusInternalServerError, "register_service_failed", err)
 		return
 	}
 
 	// 强制检查健康状态
 	health, err := serviceManager.ForceCheckServiceHealth(id)
 	if err != nil {
-		common.RespError(c, http.StatusInternalServerError, i18n.Translate("check_service_health_failed", lang), err)
+		respondError(http.StatusInternalServerError, "check_service_health_failed", err)
 		return
 	}
 
 	// 更新数据库中的健康状态
 	if err := serviceManager.UpdateMCPServiceHealth(id); err != nil {
-		common.RespError(c, http.StatusInternalServerError, i18n.Translate("update_service_health_failed", lang), err)
+		respondError(http.StatusInternalServerError, "update_service_health_failed", err)
 		return
 	}
 
 	// 构建响应
 	healthData := map[string]interface{}{
-		"service_id":     service.ID,
-		"service_name":   service.Name,
-		"health_status":  string(health.Status),
-		"last_checked":   health.LastChecked,
-		"health_details": health,
+		"service_id":    service.ID,
+		"health_status": string(health.Status),
+		"last_checked":  health.LastChecked,
+	}
+	if isAdmin {
+		healthData["service_name"] = service.Name
+		healthData["health_details"] = health
 	}
 
 	common.RespSuccess(c, healthData)

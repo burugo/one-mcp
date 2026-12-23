@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/burugo/thing"
@@ -76,6 +78,89 @@ type MCPService struct {
 	OAuthEnabled          bool            `json:"oauth_enabled" db:"oauth_enabled,default:0"`
 	OAuthScopes           string          `json:"oauth_scopes,omitempty" db:"oauth_scopes,default:''"`
 	OAuthAuthStatus       string          `json:"oauth_auth_status,omitempty" db:"oauth_auth_status,default:'not_configured'"`
+}
+
+func SanitizeServiceName(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	replacer := strings.NewReplacer(" ", "-", "\t", "-", "\n", "-", "\r", "-", "/", "-")
+	name := replacer.Replace(raw)
+	for strings.Contains(name, "--") {
+		name = strings.ReplaceAll(name, "--", "-")
+	}
+	name = strings.Trim(name, "-")
+	name = strings.ToLower(name)
+	return name
+}
+
+func packageLabel(source string) (string, error) {
+	if !strings.Contains(source, "://") {
+		if _, suffix, normalized := strings.Cut(source, ":-"); normalized && strings.ContainsAny(suffix, "@?#") {
+			return "", errors.New("ambiguous URL-derived service name")
+		}
+		return source, nil
+	}
+	packageName, target, named := strings.Cut(source, " @ ")
+	if !named {
+		target = source
+	}
+	parsed, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || parsed.Scheme == "" {
+		return "", errors.New("invalid package source URL")
+	}
+	if named {
+		packageName = strings.TrimSpace(packageName)
+		if packageName == "" || strings.Contains(packageName, "://") {
+			return "", errors.New("invalid package name")
+		}
+		return packageName, nil
+	}
+	parsed.User = nil
+	parsed.RawQuery, parsed.Fragment, parsed.RawFragment = "", "", ""
+	parsed.ForceQuery = false
+	return parsed.String(), nil
+}
+
+func PackageServiceNames(source, displayName string) (string, string, error) {
+	label, err := packageLabel(source)
+	if err != nil {
+		return "", "", err
+	}
+	if strings.TrimSpace(displayName) == "" || displayName == source {
+		displayName = label
+	} else {
+		displayName, err = packageLabel(displayName)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	return SanitizeServiceName(label), displayName, nil
+}
+
+func (s *MCPService) PublicNames() (string, string) {
+	name, err := packageLabel(s.Name)
+	if err != nil || name != s.Name {
+		name = ""
+	}
+	displayName, _ := packageLabel(s.DisplayName)
+	if name == "" && strings.Contains(s.SourcePackageName, "://") {
+		label, labelErr := packageLabel(s.SourcePackageName)
+		if labelErr == nil && SanitizeServiceName(label) == s.Name {
+			name = s.Name
+		}
+		if displayName == "" {
+			displayName = label
+		}
+	}
+	if name == "" && displayName == "" {
+		displayName = fmt.Sprintf("Service %d", s.ID)
+	}
+	return name, displayName
 }
 
 // TableName sets the table name for the MCPService model

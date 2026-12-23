@@ -188,6 +188,19 @@ func JWTAuth() gin.HandlerFunc {
 	}
 }
 
+func RefreshAdminRole(c *gin.Context) {
+	if c.GetInt("role") >= common.RoleAdminUser {
+		user, err := model.GetUserById(c.GetInt64("user_id"), false)
+		if err != nil || user == nil || user.Deleted || user.Status != common.UserStatusEnabled {
+			common.RespErrorStr(c, http.StatusUnauthorized, "Unable to verify active user")
+			c.Abort()
+			return
+		}
+		c.Set("role", user.Role)
+	}
+	c.Next()
+}
+
 // AdminAuth middleware verifies the user has admin role
 // Note: This middleware assumes JWTAuth has already been called to set user info in context
 func AdminAuth() gin.HandlerFunc {

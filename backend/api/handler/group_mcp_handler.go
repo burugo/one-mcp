@@ -80,7 +80,9 @@ func getGroupServiceNames(group *model.MCPServiceGroup) []string {
 	for _, id := range ids {
 		svc, err := model.GetServiceByID(id)
 		if err == nil && svc.Enabled && !svc.Deleted {
-			names = append(names, svc.Name)
+			if name, _ := svc.PublicNames(); name != "" {
+				names = append(names, name)
+			}
 		}
 	}
 	return names

@@ -649,6 +649,7 @@ export function ServicesPage() {
                                     <Button
                                         variant="outline"
                                         size="sm"
+                                        disabled={service.proxy_config_blocked || !service.name}
                                         onClick={() => { setSelectedService(service); setConfigModalOpen(true); }}
                                     >
                                         {t('services.configure')}
@@ -785,7 +786,7 @@ export function ServicesPage() {
                     )}
                 </CardContent>
                 <CardFooter className="flex justify-between items-end mt-auto">
-                    <Button variant="outline" size="sm" className="h-6" onClick={() => { setSelectedService(service); setConfigModalOpen(true); }}>{t('services.configure')}</Button>
+                    <Button variant="outline" size="sm" className="h-6" disabled={service.proxy_config_blocked || !service.name} onClick={() => { setSelectedService(service); setConfigModalOpen(true); }}>{t('services.configure')}</Button>
                     <Switch
                         checked={service.enabled || false}
                         onCheckedChange={() => handleToggleService(service.id)}

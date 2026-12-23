@@ -20,6 +20,7 @@ export interface ServiceType {
     readme?: string;
     // 添加缺少的字段
     display_name?: string;
+    proxy_config_blocked?: boolean;
     health_status?: string;
     health_details?: string;
     last_health_check?: string;

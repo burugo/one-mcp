@@ -71,14 +71,18 @@ func (g *MCPServiceGroup) effectiveDescription(servicesByID map[int64]*MCPServic
 		if !exists || !service.Enabled || service.Deleted {
 			continue
 		}
+		name, displayName := service.PublicNames()
+		if name == "" {
+			continue
+		}
 		description := strings.TrimSpace(service.Description)
 		if description == "" {
-			description = strings.TrimSpace(service.DisplayName)
+			description = strings.TrimSpace(displayName)
 		}
 		if description == "" {
-			description = service.Name
+			description = name
 		}
-		lines = append(lines, fmt.Sprintf("- %s: %s", service.Name, description))
+		lines = append(lines, fmt.Sprintf("- %s: %s", name, description))
 	}
 	if len(lines) == 0 {
 		return ""
@@ -155,20 +159,8 @@ func (g *MCPServiceGroup) Delete() error {
 }
 
 func (g *MCPServiceGroup) ContainsServiceName(name string) bool {
-	ids := g.GetServiceIDs()
-	if len(ids) == 0 {
-		return false
-	}
-	for _, id := range ids {
-		svc, err := GetServiceByID(id)
-		if err != nil {
-			continue
-		}
-		if svc.Enabled && !svc.Deleted && svc.Name == name {
-			return true
-		}
-	}
-	return false
+	_, err := g.GetServiceByName(name)
+	return err == nil
 }
 
 func (g *MCPServiceGroup) GetServiceByName(name string) (*MCPService, error) {
@@ -178,7 +170,8 @@ func (g *MCPServiceGroup) GetServiceByName(name string) (*MCPService, error) {
 		if err != nil {
 			continue
 		}
-		if svc.Enabled && !svc.Deleted && svc.Name == name {
+		publicName, _ := svc.PublicNames()
+		if svc.Enabled && !svc.Deleted && publicName != "" && publicName == name {
 			return svc, nil
 		}
 	}

@@ -49,28 +49,6 @@ func sanitizeURLForDisplay(rawURL string) string {
 	return sanitized.String()
 }
 
-// sanitizeServiceName ensures the service name is URL-friendly and consistent.
-// It trims spaces, replaces whitespace with dashes, collapses multiple dashes,
-// converts to lower-case (affecting ASCII letters only) and removes leading/trailing dashes.
-// Chinese and other Unicode letters are preserved untouched.
-func sanitizeServiceName(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	replacer := strings.NewReplacer(" ", "-", "\t", "-", "\n", "-", "\r", "-", "/", "-")
-	name := replacer.Replace(raw)
-	for strings.Contains(name, "--") {
-		name = strings.ReplaceAll(name, "--", "-")
-	}
-	name = strings.Trim(name, "-")
-	name = strings.ToLower(name)
-	return name
-}
-
 // GetPackageDetails godoc
 // @Summary 获取包详情
 // @Description 获取指定包的详细信息
@@ -695,9 +673,10 @@ func InstallOrAddService(c *gin.Context) {
 		}
 
 		// New package, create MCPService, then submit installation task
-		displayName := requestBody.DisplayName
-		if displayName == "" {
-			displayName = requestBody.PackageName
+		serviceName, displayName, err := model.PackageServiceNames(requestBody.PackageName, requestBody.DisplayName)
+		if err != nil {
+			common.RespErrorStr(c, http.StatusBadRequest, err.Error())
+			return
 		}
 
 		// 1. Check if package exists and get required environment variables and description
@@ -781,7 +760,7 @@ func InstallOrAddService(c *gin.Context) {
 		}
 
 		newService := model.MCPService{
-			Name:                  sanitizeServiceName(requestBody.PackageName),
+			Name:                  serviceName,
 			DisplayName:           displayName,
 			Description:           serviceDescription,
 			Category:              requestBody.Category,
@@ -1368,40 +1347,58 @@ func ListInstalledMCPServices(c *gin.Context) {
 		disabledToolsByService[policy.ServiceID][policy.ToolName] = struct{}{}
 	}
 
+	isAdmin := c.GetInt("role") >= common.RoleAdminUser
+
 	var result []map[string]interface{}
 	for _, svc := range services {
-		// 1. 从 DefaultEnvsJSON 加载默认环境变量
-		finalEnvVars := make(map[string]string)
-		if svc.DefaultEnvsJSON != "" {
-			if err := json.Unmarshal([]byte(svc.DefaultEnvsJSON), &finalEnvVars); err != nil {
-				common.SysLog(fmt.Sprintf("Error unmarshaling DefaultEnvsJSON for service ID %d: %v", svc.ID, err))
-			}
-		}
-
-		// 2. 如果用户已登录，获取并合并 UserConfig
-		if userID != 0 {
-			userConfigs, err_uc := model.GetUserConfigsForService(userID, svc.ID)
-			if err_uc == nil {
-				serviceConfigOptions, _ := model.GetConfigOptionsForService(svc.ID)
-				configIDToNameMap := make(map[int64]string)
-				for _, opt := range serviceConfigOptions {
-					configIDToNameMap[opt.ID] = opt.Key
-				}
-				for _, uc := range userConfigs {
-					if varName, ok := configIDToNameMap[uc.ConfigID]; ok {
-						finalEnvVars[varName] = uc.Value // 用户特定配置覆盖默认配置
-					}
-				}
-			} else {
-				common.SysLog(fmt.Sprintf("Error fetching user configs for service ID %d, user ID %d: %v", svc.ID, userID, err_uc))
-			}
-		}
-
-		// 组装结果
 		svcMap := make(map[string]interface{})
-		b, _ := json.Marshal(svc)
-		_ = json.Unmarshal(b, &svcMap)
-		svcMap["env_vars"] = finalEnvVars // 使用合并后的环境变量
+		name, displayName := svc.PublicNames()
+		if isAdmin {
+			// 1. 从 DefaultEnvsJSON 加载默认环境变量
+			finalEnvVars := make(map[string]string)
+			if svc.DefaultEnvsJSON != "" {
+				if err := json.Unmarshal([]byte(svc.DefaultEnvsJSON), &finalEnvVars); err != nil {
+					common.SysLog(fmt.Sprintf("Error unmarshaling DefaultEnvsJSON for service ID %d: %v", svc.ID, err))
+				}
+			}
+
+			// 2. 如果用户已登录，获取并合并 UserConfig
+			if userID != 0 {
+				userConfigs, err_uc := model.GetUserConfigsForService(userID, svc.ID)
+				if err_uc == nil {
+					serviceConfigOptions, _ := model.GetConfigOptionsForService(svc.ID)
+					configIDToNameMap := make(map[int64]string)
+					for _, opt := range serviceConfigOptions {
+						configIDToNameMap[opt.ID] = opt.Key
+					}
+					for _, uc := range userConfigs {
+						if varName, ok := configIDToNameMap[uc.ConfigID]; ok {
+							finalEnvVars[varName] = uc.Value // 用户特定配置覆盖默认配置
+						}
+					}
+				} else {
+					common.SysLog(fmt.Sprintf("Error fetching user configs for service ID %d, user ID %d: %v", svc.ID, userID, err_uc))
+				}
+			}
+
+			encoded, _ := json.Marshal(svc)
+			_ = json.Unmarshal(encoded, &svcMap)
+			svcMap["env_vars"] = finalEnvVars // 使用合并后的环境变量
+		} else {
+			svcMap["id"] = svc.ID
+			svcMap["name"] = name
+			svcMap["display_name"] = displayName
+			svcMap["description"] = svc.Description
+			svcMap["Enabled"] = svc.Enabled
+			svcMap["Type"] = svc.Type
+			svcMap["InstalledVersion"] = svc.InstalledVersion
+			svcMap["PackageManager"] = svc.PackageManager
+			svcMap["oauth_enabled"] = svc.OAuthEnabled
+			if svc.RPDLimit > 0 {
+				svcMap["rpd_limit"] = svc.RPDLimit
+			}
+		}
+		svcMap["proxy_config_blocked"] = name == ""
 		svcMap["oauth_configured"] = svc.OAuthAuthStatus != "" && svc.OAuthAuthStatus != service.MCPOAuthStatusNotConfigured
 
 		// tool_count 从健康缓存读取，默认为 0
@@ -1452,44 +1449,48 @@ func ListInstalledMCPServices(c *gin.Context) {
 			// 使用缓存的 tool_count
 			svcMap["tool_count"] = cachedHealth.ToolCount
 
-			// 构造 health_details JSON
-			healthDetailsMap := map[string]interface{}{
-				"status":           string(cachedHealth.Status),
-				"response_time_ms": cachedHealth.ResponseTime,
-				"success_count":    cachedHealth.SuccessCount,
-				"failure_count":    cachedHealth.FailureCount,
-				"error_message":    cachedHealth.ErrorMessage,
-				"start_time":       cachedHealth.StartTime,
-				"up_time":          cachedHealth.UpTime,
-				"warning_level":    cachedHealth.WarningLevel,
-				"tool_count":       cachedHealth.ToolCount,
-			}
-			if !cachedHealth.LastChecked.IsZero() {
-				healthDetailsMap["last_checked"] = cachedHealth.LastChecked.Format(time.RFC3339)
-			} else {
-				healthDetailsMap["last_checked"] = nil
-			}
+			if isAdmin {
+				// 构造 health_details JSON
+				healthDetailsMap := map[string]interface{}{
+					"status":           string(cachedHealth.Status),
+					"response_time_ms": cachedHealth.ResponseTime,
+					"success_count":    cachedHealth.SuccessCount,
+					"failure_count":    cachedHealth.FailureCount,
+					"error_message":    cachedHealth.ErrorMessage,
+					"start_time":       cachedHealth.StartTime,
+					"up_time":          cachedHealth.UpTime,
+					"warning_level":    cachedHealth.WarningLevel,
+					"tool_count":       cachedHealth.ToolCount,
+				}
+				if !cachedHealth.LastChecked.IsZero() {
+					healthDetailsMap["last_checked"] = cachedHealth.LastChecked.Format(time.RFC3339)
+				} else {
+					healthDetailsMap["last_checked"] = nil
+				}
 
-			if healthDetailsJSON, err_hd_marshal := json.Marshal(healthDetailsMap); err_hd_marshal == nil {
-				svcMap["health_details"] = string(healthDetailsJSON)
-			} else {
-				log.Printf("Error marshalling health_details for service ID %d: %v", svc.ID, err_hd_marshal)
-				svcMap["health_details"] = "{}" // Default to empty JSON object on error
+				if healthDetailsJSON, err_hd_marshal := json.Marshal(healthDetailsMap); err_hd_marshal == nil {
+					svcMap["health_details"] = string(healthDetailsJSON)
+				} else {
+					log.Printf("Error marshalling health_details for service ID %d: %v", svc.ID, err_hd_marshal)
+					svcMap["health_details"] = "{}" // Default to empty JSON object on error
+				}
 			}
 		} else {
 			// 缓存未命中，返回 "unknown" 状态
 			svcMap["health_status"] = string(proxy.StatusUnknown)
 			svcMap["last_health_check"] = nil
-			unknownHealthDetails := map[string]interface{}{
-				"status":        string(proxy.StatusUnknown),
-				"last_checked":  nil,
-				"error_message": "Health status not found in cache.",
-			}
-			if healthDetailsJSON, err_unknown_marshal := json.Marshal(unknownHealthDetails); err_unknown_marshal == nil {
-				svcMap["health_details"] = string(healthDetailsJSON)
-			} else {
-				log.Printf("Error marshalling unknown health_details for service ID %d: %v", svc.ID, err_unknown_marshal)
-				svcMap["health_details"] = "{\"status\": \"unknown\"}" // Minimal fallback
+			if isAdmin {
+				unknownHealthDetails := map[string]interface{}{
+					"status":        string(proxy.StatusUnknown),
+					"last_checked":  nil,
+					"error_message": "Health status not found in cache.",
+				}
+				if healthDetailsJSON, err_unknown_marshal := json.Marshal(unknownHealthDetails); err_unknown_marshal == nil {
+					svcMap["health_details"] = string(healthDetailsJSON)
+				} else {
+					log.Printf("Error marshalling unknown health_details for service ID %d: %v", svc.ID, err_unknown_marshal)
+					svcMap["health_details"] = "{\"status\": \"unknown\"}" // Minimal fallback
+				}
 			}
 		}
 
@@ -1687,7 +1688,11 @@ func CreateCustomService(c *gin.Context) {
 	}
 
 	// 清理和验证服务名称
-	sanitizedName := sanitizeServiceName(requestBody.Name)
+	sanitizedName, displayName, err := model.PackageServiceNames(requestBody.Name, "")
+	if err != nil {
+		common.RespErrorStr(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	if sanitizedName == "" {
 		common.RespErrorStr(c, http.StatusBadRequest, i18n.Translate("service_name_cannot_be_empty", lang))
 		return
@@ -1719,9 +1724,9 @@ func CreateCustomService(c *gin.Context) {
 
 	// 创建新服务
 	newService := model.MCPService{
-		Name:                  sanitizedName,    // 使用清理后的名称作为系统标识符
-		DisplayName:           requestBody.Name, // 保留原始名称作为显示名称
-		Description:           description,      // 使用新的动态描述
+		Name:                  sanitizedName, // 使用清理后的名称作为系统标识符
+		DisplayName:           displayName,
+		Description:           description, // 使用新的动态描述
 		Category:              model.CategoryUtil,
 		Type:                  serviceType, // Use the model.ServiceType constant
 		ClientConfigTemplates: "{}",
@@ -1976,7 +1981,10 @@ func createSingleServiceFromBatch(ctx context.Context, serviceName string, servi
 	common.SysLog(fmt.Sprintf("Starting batch import for service: %s", serviceName))
 
 	// 1. Sanitize and check for existing service name using Thing ORM
-	sanitizedName := sanitizeServiceName(serviceName)
+	sanitizedName, _, err := model.PackageServiceNames(serviceName, "")
+	if err != nil {
+		return err
+	}
 	common.SysLog(fmt.Sprintf("Sanitized name for %s: %s", serviceName, sanitizedName))
 
 	// Use Thing ORM to check for existing service

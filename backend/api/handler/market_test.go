@@ -275,7 +275,7 @@ func TestSanitizeServiceName(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := sanitizeServiceName(tt.input)
+			result := model.SanitizeServiceName(tt.input)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -345,7 +345,7 @@ func MockCreateCustomService(c *gin.Context, mockGetServiceByName func(string) (
 	}
 
 	// 清理和验证服务名称
-	sanitizedName := sanitizeServiceName(requestBody.Name)
+	sanitizedName := model.SanitizeServiceName(requestBody.Name)
 	if sanitizedName == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "service_name_cannot_be_empty"})
 		return

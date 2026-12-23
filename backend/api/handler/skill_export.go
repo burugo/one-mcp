@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"one-mcp/backend/common"
@@ -20,6 +21,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"gopkg.in/yaml.v3"
 )
+
+var errPrivateServiceName = errors.New("a service has a private source in its proxy name; ask an administrator to rename it before exporting")
 
 // ExportGroupSkill exports a group as an Anthropic Skill zip package
 // GET /api/groups/:id/export
@@ -58,6 +61,10 @@ func ExportGroupSkill(c *gin.Context) {
 
 	// Build the skill zip
 	zipBuffer, err := buildSkillZip(c.Request.Context(), group, user, serverAddress)
+	if errors.Is(err, errPrivateServiceName) {
+		common.RespErrorStr(c, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		common.RespError(c, http.StatusInternalServerError, "failed to generate skill zip", err)
 		return
@@ -95,7 +102,12 @@ func buildSkillZip(ctx context.Context, group *model.MCPServiceGroup, user *mode
 		if err != nil {
 			continue
 		}
-		services = append(services, svc)
+		publicService := *svc
+		publicService.Name, publicService.DisplayName = svc.PublicNames()
+		if publicService.Name == "" {
+			return nil, errPrivateServiceName
+		}
+		services = append(services, &publicService)
 
 		var tools []mcp.Tool
 		// Try cache first
@@ -113,7 +125,7 @@ func buildSkillZip(ctx context.Context, group *model.MCPServiceGroup, user *mode
 		if err != nil {
 			return nil, fmt.Errorf("apply tool policy for service %d: %w", svcID, err)
 		}
-		servicesWithTools = append(servicesWithTools, skillServiceWithTools{service: svc, tools: tools})
+		servicesWithTools = append(servicesWithTools, skillServiceWithTools{service: &publicService, tools: tools})
 	}
 
 	// 1. Generate SKILL.md

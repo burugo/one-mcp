@@ -65,7 +65,8 @@ func groupHandlerFingerprint(group *model.MCPServiceGroup) string {
 			serviceStates = append(serviceStates, fmt.Sprintf("%d:missing", id))
 			continue
 		}
-		serviceStates = append(serviceStates, fmt.Sprintf("%d:%q:%q:%t:%t", id, svc.Name, svc.Description, svc.Enabled, svc.Deleted))
+		name, _ := svc.PublicNames()
+		serviceStates = append(serviceStates, fmt.Sprintf("%d:%q:%q:%t:%t", id, name, svc.Description, svc.Enabled, svc.Deleted))
 	}
 	return fmt.Sprintf("%q|%q|%q|%q", group.Name, group.Description, group.ServiceIDsJSON, serviceStates)
 }
@@ -196,12 +197,15 @@ func addGroupResources(server *mcpserver.MCPServer, group *model.MCPServiceGroup
 			continue
 		}
 
-		// Create a unique URI for the resource
-		resourceURI := fmt.Sprintf("mcp://%s/%s", group.Name, svc.Name)
+		name, _ := svc.PublicNames()
+		if name == "" {
+			continue
+		}
+		resourceURI := fmt.Sprintf("mcp://%s/%s", group.Name, name)
 
 		resource := mcp.Resource{
 			URI:         resourceURI,
-			Name:        svc.Name,
+			Name:        name,
 			Description: svc.Description,
 			MIMEType:    "application/yaml",
 		}

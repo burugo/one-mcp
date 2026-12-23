@@ -346,7 +346,7 @@ func TestGroupMCPHandlerToolsList(t *testing.T) {
 	assert.Len(t, tools, 2)
 }
 
-func TestGroupMCPHandlerExcludesDisabledServices(t *testing.T) {
+func TestGroupMCPHandlerExcludesDisabledAndPrivateServiceNames(t *testing.T) {
 	teardown := setupGroupTestDB(t)
 	defer teardown()
 
@@ -371,6 +371,12 @@ func TestGroupMCPHandlerExcludesDisabledServices(t *testing.T) {
 		Enabled:     false,
 	}
 	require.NoError(t, model.CreateService(disabledService))
+	privateService := &model.MCPService{
+		Name:              "https:-example.test-tool?key=private-source",
+		SourcePackageName: "https://example.test/tool?key=private-source",
+		Enabled:           true,
+	}
+	require.NoError(t, model.CreateService(privateService))
 
 	group := &model.MCPServiceGroup{
 		UserID:      1,
@@ -378,7 +384,7 @@ func TestGroupMCPHandlerExcludesDisabledServices(t *testing.T) {
 		DisplayName: "Group Disabled Filter",
 		Enabled:     true,
 	}
-	group.SetServiceIDs([]int64{enabledService.ID, disabledService.ID})
+	group.SetServiceIDs([]int64{enabledService.ID, disabledService.ID, privateService.ID})
 	require.NoError(t, group.Insert())
 
 	proxy.GetToolsCacheManager().SetServiceTools(disabledService.ID, &proxy.ToolsCacheEntry{
@@ -388,6 +394,9 @@ func TestGroupMCPHandlerExcludesDisabledServices(t *testing.T) {
 
 	assert.Equal(t, []string{enabledService.Name}, getGroupServiceNames(group))
 	assert.NotContains(t, group.EffectiveDescription(), disabledService.Name)
+	assert.False(t, group.ContainsServiceName(privateService.Name))
+	_, lookupErr := group.GetServiceByName(privateService.Name)
+	require.Error(t, lookupErr)
 	_, err := searchGroupTools(context.Background(), group, &groupSearchArgs{MCPName: disabledService.Name})
 	assert.Error(t, err)
 

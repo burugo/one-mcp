@@ -220,6 +220,19 @@ describe('ServicesPage Integration', () => {
         })
     })
 
+    it.each([
+        ['grid', ''], ['list', ''],
+        ['grid', 'git+https:-example.test-tool#main'], ['list', 'git+https:-example.test-tool#main'],
+    ])('disables proxy configuration in %s view for unsafe proxy name "%s"', (view, name) => {
+        vi.mocked(localStorage.getItem).mockImplementation(key => key === 'services_view_mode' ? view : null)
+        mockStore.installedServices = [createMockService({ name, display_name: 'Private Source', proxy_config_blocked: true })]
+
+        render(<ServicesPage />, { withRouter: true })
+
+        expect(screen.getByText('Private Source')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Configure' })).toBeDisabled()
+    })
+
     it('should handle service configuration', async () => {
         const mockService = createMockService({
             id: '1',
